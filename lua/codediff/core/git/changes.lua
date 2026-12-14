@@ -26,6 +26,15 @@ local function untracked_mode()
   return UNTRACKED_MODES[mode] and mode or "all"
 end
 
+-- Is the file at `path` a symlink that points to a directory?
+local function is_directory_symlink(git_root, path)
+  local uv = vim.uv or vim.loop
+  local full = git_root .. "/" .. path
+  local link = uv.fs_lstat(full)
+  local target = link and link.type == "link" and uv.fs_stat(full)
+  return target and target.type == "directory" or false
+end
+
 -- Check if a git status code indicates a merge conflict
 -- Git uses these status codes for conflicts:
 -- U = unmerged (both modified, added by us/them, deleted by us/them)
@@ -111,11 +120,16 @@ function M.get_status(git_root, callback, pathspec)
 
             -- Unstaged changes (worktree has changes)
             if worktree_status ~= " " then
-              table.insert(result.unstaged, {
-                path = path,
-                status = worktree_status == "?" and "??" or worktree_status,
-                old_path = is_rename and old_path or nil,
-              })
+              -- Git lists symlinks as files, even if they point to a directory. This would cause a
+              -- downstream exception when we try to access a buffer for said directory if we didn't
+              -- filter those out.
+              if not (worktree_status == "?" and is_directory_symlink(git_root, path)) then
+                table.insert(result.unstaged, {
+                  path = path,
+                  status = worktree_status == "?" and "??" or worktree_status,
+                  old_path = is_rename and old_path or nil,
+                })
+              end
             end
           end
         end
@@ -191,7 +205,10 @@ function M.get_diff_revision(revision, git_root, callback, pathspec)
 
       -- Add untracked files as new files with "??" status
       for line in output_untracked:gmatch("[^\r\n]+") do
-        if #line > 0 then
+        -- Git lists symlinks as files, even if they point to a directory. This would cause a
+        -- downstream exception when we try to access a buffer for said directory if we didn't
+        -- filter those out.
+        if #line > 0 and not is_directory_symlink(git_root, line) then
           table.insert(result.unstaged, {
             path = line,
             status = "??",

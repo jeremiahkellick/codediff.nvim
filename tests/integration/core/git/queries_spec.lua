@@ -209,6 +209,22 @@ describe("Git untracked policy (#389)", function()
     local paths = unstaged_set("bogus")
     assert.is_not_nil(paths["untracked_dir/nested.txt"])
   end)
+
+  -- Git lists symlinks as files, even if they point to a directory. This would cause a
+  -- downstream exception when we try to access a buffer for said directory if we didn't
+  -- filter those out.
+  it("leaves out untracked symlinks to directories, keeping symlinks to files", function()
+    assert.is_true(vim.uv.fs_symlink(repo.path("untracked_dir"), repo.path("dir_link")))
+    assert.is_true(vim.uv.fs_symlink(repo.path("newfile.txt"), repo.path("file_link")))
+    for _, mode in ipairs({ "all", "normal" }) do
+      for _, revision in ipairs({ false, true }) do
+        local query = mode .. (revision and " get_diff_revision" or " get_status")
+        local paths = unstaged_set(mode, revision)
+        assert.is_nil(paths["dir_link"], query .. " should leave out dir_link")
+        assert.is_not_nil(paths["file_link"], query .. " should keep file_link")
+      end
+    end
+  end)
 end)
 
 -- A read-only poll must not contend with staging for index.lock.
